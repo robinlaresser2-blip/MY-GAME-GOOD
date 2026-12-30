@@ -49,6 +49,10 @@ async function getDb() {
                 { playerId: 1 }
             );
 
+            await database.collection('ClanInvitations').createIndex(
+                { clanId: 1, playerId: 1 }
+            );
+
             return database;
         })().catch(error => {
             dbPromise = null;
@@ -90,7 +94,20 @@ router.use(authenticateClan);
 
 function cleanName(value) {
     if (typeof value !== 'string') return '';
-    return value.trim().replace(/\s+/g, ' ');
+
+    return value
+        .trim()
+        .replace(/\s+/g, ' ');
+}
+
+function validPlayerName(value) {
+    const name = cleanName(value);
+
+    return (
+        name.length >= 1 &&
+        name.length <= 24 &&
+        !/[\u0000-\u001F\u007F]/.test(name)
+    );
 }
 
 function validObjectId(id) {
@@ -117,7 +134,6 @@ async function getClanMemberCount(db, clanId) {
     });
 }
 
-// C# ClanEntry kompatibles Format
 async function getClanData(db, clan) {
     const memberCount = await getClanMemberCount(
         db,
@@ -136,6 +152,26 @@ async function getClanData(db, clan) {
         icon: Number(clan.icon) || 0,
         color: Number(clan.color) || 0
     };
+}
+
+async function savePlayerName(db, playerId, playerName) {
+    await db.collection('ClanPlayers').updateOne(
+        { playerId },
+        {
+            $set: {
+                playerName,
+                updatedAt: new Date()
+            }
+        },
+        { upsert: true }
+    );
+
+    await db.collection('ClanMembers').updateOne(
+        { playerId },
+        {
+            $set: { playerName }
+        }
+    );
 }
 
 // ==========================================
@@ -162,11 +198,33 @@ router.get('/', async (req, res) => {
             req.player.playerId
         );
 
+        // Tags werden nach Spielernamen gespeichert.
+        // Format: { "Zyno": "SHDW", "Elias": "SHDW" }
+
         const tags = {};
 
-        for (const clan of clans) {
-            if (clan.tag) {
-                tags[clan._id.toString()] = clan.tag;
+        const members = await db.collection('ClanMembers')
+            .find({
+                playerName: {
+                    $exists: true,
+                    $ne: ''
+                }
+            })
+            .toArray();
+
+        const clanTags = new Map(
+            clans.map(clan => [
+                clan._id.toString(),
+                clan.tag || ''
+            ])
+        );
+
+        for (const member of members) {
+            const name = cleanName(member.playerName);
+            const tag = clanTags.get(member.clanId);
+
+            if (name && tag) {
+                tags[name] = tag;
             }
         }
 
@@ -245,31 +303,19 @@ router.get('/search', async (req, res) => {
 router.post('/name', async (req, res) => {
     try {
         const db = await getDb();
-        const playerName = cleanName(req.body.playerName);
+        const playerName = cleanName(req.body?.playerName);
 
-        if (!playerName || playerName.length > 24) {
+        if (!validPlayerName(playerName)) {
             return res.status(400).json({
                 success: false,
                 error: 'Invalid player name.'
             });
         }
 
-        await db.collection('ClanPlayers').updateOne(
-            { playerId: req.player.playerId },
-            {
-                $set: {
-                    playerName,
-                    updatedAt: new Date()
-                }
-            },
-            { upsert: true }
-        );
-
-        await db.collection('ClanMembers').updateOne(
-            { playerId: req.player.playerId },
-            {
-                $set: { playerName }
-            }
+        await savePlayerName(
+            db,
+            req.player.playerId,
+            playerName
         );
 
         res.json({
@@ -295,13 +341,15 @@ router.post('/', async (req, res) => {
     try {
         const db = await getDb();
 
-        const name = cleanName(req.body.name);
-        const tag = cleanName(req.body.tag || '').toUpperCase();
-        const description = cleanName(req.body.description || req.body.desc || '');
+        const name = cleanName(req.body?.name);
+        const tag = cleanName(req.body?.tag || '').toUpperCase();
+        const description = cleanName(
+            req.body?.description || req.body?.desc || ''
+        );
 
-        const shape = Number(req.body.shape) || 0;
-        const icon = Number(req.body.icon) || 0;
-        const color = Number(req.body.color) || 0;
+        const shape = Number(req.body?.shape) || 0;
+        const icon = Number(req.body?.icon) || 0;
+        const color = Number(req.body?.color) || 0;
 
         if (name.length < 3 || name.length > 20) {
             return res.status(400).json({
@@ -336,10 +384,11 @@ router.post('/', async (req, res) => {
             });
         }
 
-        const playerName = await getPlayerName(
-            db,
-            req.player.playerId
-        );
+        const requestedName = cleanName(req.body?.playerName);
+
+        const playerName = validPlayerName(requestedName)
+            ? requestedName
+            : await getPlayerName(db, req.player.playerId);
 
         const clan = {
             name,
@@ -364,6 +413,14 @@ router.post('/', async (req, res) => {
             role: 'Owner',
             joinedAt: new Date()
         });
+
+        if (validPlayerName(requestedName)) {
+            await savePlayerName(
+                db,
+                req.player.playerId,
+                requestedName
+            );
+        }
 
         res.status(201).json({
             success: true,
@@ -398,7 +455,7 @@ router.post('/:id/mode', async (req, res) => {
     try {
         const db = await getDb();
         const { id } = req.params;
-        const mode = cleanName(req.body.mode);
+        const mode = cleanName(req.body?.mode);
 
         if (!validObjectId(id)) {
             return res.status(400).json({
@@ -460,7 +517,7 @@ router.post('/:id/invite', async (req, res) => {
     try {
         const db = await getDb();
         const { id } = req.params;
-        const targetPlayerId = cleanName(req.body.playerId);
+        const targetPlayerId = cleanName(req.body?.playerId);
 
         if (!validObjectId(id) || !targetPlayerId) {
             return res.status(400).json({
@@ -716,10 +773,11 @@ router.post('/:id/join', async (req, res) => {
             });
         }
 
-        const playerName = await getPlayerName(
-            db,
-            req.player.playerId
-        );
+        const requestedName = cleanName(req.body?.playerName);
+
+        const playerName = validPlayerName(requestedName)
+            ? requestedName
+            : await getPlayerName(db, req.player.playerId);
 
         await db.collection('ClanMembers').insertOne({
             clanId: id,
@@ -728,6 +786,14 @@ router.post('/:id/join', async (req, res) => {
             role: 'Member',
             joinedAt: new Date()
         });
+
+        if (validPlayerName(requestedName)) {
+            await savePlayerName(
+                db,
+                req.player.playerId,
+                requestedName
+            );
+        }
 
         res.json({
             success: true,
