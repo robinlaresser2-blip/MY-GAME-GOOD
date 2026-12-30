@@ -1,7 +1,4 @@
 
-// StumbleShadow Clan Backend
-// Clan routes using the official MongoDB driver.
-
 const express = require('express');
 const { MongoClient, ObjectId } = require('mongodb');
 const crypto = require('crypto');
@@ -16,9 +13,9 @@ let dbPromise = null;
 
 router.use(express.json({ limit: '5kb' }));
 
-// --------------------------------------------------
+// ==========================================
 // DATABASE
-// --------------------------------------------------
+// ==========================================
 
 async function getDb() {
     if (!dbPromise) {
@@ -62,9 +59,9 @@ async function getDb() {
     return dbPromise;
 }
 
-// --------------------------------------------------
+// ==========================================
 // AUTHENTICATION
-// --------------------------------------------------
+// ==========================================
 
 function authenticateClan(req, res, next) {
     const key = req.headers['x-clan-key'];
@@ -87,17 +84,17 @@ function authenticateClan(req, res, next) {
 
 router.use(authenticateClan);
 
-// --------------------------------------------------
+// ==========================================
 // HELPERS
-// --------------------------------------------------
-
-function validObjectId(id) {
-    return typeof id === 'string' && ObjectId.isValid(id);
-}
+// ==========================================
 
 function cleanName(value) {
     if (typeof value !== 'string') return '';
     return value.trim().replace(/\s+/g, ' ');
+}
+
+function validObjectId(id) {
+    return typeof id === 'string' && ObjectId.isValid(id);
 }
 
 async function getPlayerName(db, playerId) {
@@ -109,38 +106,41 @@ async function getPlayerName(db, playerId) {
 }
 
 async function getMembership(db, playerId) {
-    return db.collection('ClanMembers').findOne({ playerId });
+    return db.collection('ClanMembers').findOne({
+        playerId
+    });
 }
 
 async function getClanMemberCount(db, clanId) {
-    return db.collection('ClanMembers').countDocuments({ clanId });
+    return db.collection('ClanMembers').countDocuments({
+        clanId
+    });
 }
 
+// C# ClanEntry kompatibles Format
 async function getClanData(db, clan) {
-    const members = await db.collection('ClanMembers')
-        .find({ clanId: clan._id.toString() })
-        .toArray();
+    const memberCount = await getClanMemberCount(
+        db,
+        clan._id.toString()
+    );
 
     return {
         id: clan._id.toString(),
-        name: clan.name,
-        description: clan.description || '',
-        mode: clan.mode || 'Open',
-        ownerId: clan.ownerId,
-        memberCount: members.length,
-        maxMembers: MAX_MEMBERS,
-        members: members.map(member => ({
-            playerId: member.playerId,
-            playerName: member.playerName,
-            role: member.role || 'Member'
-        })),
-        createdAt: clan.createdAt
+        name: clan.name || '',
+        tag: clan.tag || '',
+        desc: clan.description || '',
+        open: (clan.mode || 'Open') === 'Open',
+        members: memberCount,
+        trophies: Number(clan.trophies) || 0,
+        shape: Number(clan.shape) || 0,
+        icon: Number(clan.icon) || 0,
+        color: Number(clan.color) || 0
     };
 }
 
-// --------------------------------------------------
+// ==========================================
 // GET /clans
-// --------------------------------------------------
+// ==========================================
 
 router.get('/', async (req, res) => {
     try {
@@ -152,43 +152,34 @@ router.get('/', async (req, res) => {
             .limit(100)
             .toArray();
 
-        const membership = await getMembership(db, req.player.playerId);
+        const membership = await getMembership(
+            db,
+            req.player.playerId
+        );
 
-        let mine = null;
+        const playerName = await getPlayerName(
+            db,
+            req.player.playerId
+        );
 
-        if (membership) {
-            const clan = await db.collection('Clans').findOne({
-                _id: new ObjectId(membership.clanId)
-            });
+        const tags = {};
 
-            if (clan) {
-                mine = await getClanData(db, clan);
+        for (const clan of clans) {
+            if (clan.tag) {
+                tags[clan._id.toString()] = clan.tag;
             }
         }
-
-        const invitations = await db.collection('ClanInvitations')
-            .find({
-                playerId: req.player.playerId
-            })
-            .toArray();
-
-        const playerName = await getPlayerName(db, req.player.playerId);
 
         res.json({
             success: true,
             clans: await Promise.all(
                 clans.map(clan => getClanData(db, clan))
             ),
-            mine,
-            tags: [],
-            invitations: invitations.map(invitation => ({
-                id: invitation._id.toString(),
-                clanId: invitation.clanId,
-                clanName: invitation.clanName,
-                createdAt: invitation.createdAt
-            })),
+            mine: membership ? membership.clanId : '',
+            tags,
             playerName
         });
+
     } catch (error) {
         console.error('[StumbleShadow Clans] GET error:', error);
 
@@ -199,9 +190,9 @@ router.get('/', async (req, res) => {
     }
 });
 
-// --------------------------------------------------
+// ==========================================
 // GET /clans/search
-// --------------------------------------------------
+// ==========================================
 
 router.get('/search', async (req, res) => {
     try {
@@ -215,10 +206,15 @@ router.get('/search', async (req, res) => {
             });
         }
 
+        const escaped = query.replace(
+            /[.*+?^${}()|[\]\\]/g,
+            '\\$&'
+        );
+
         const clans = await db.collection('Clans')
             .find({
                 nameLower: {
-                    $regex: query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+                    $regex: escaped,
                     $options: 'i'
                 }
             })
@@ -231,6 +227,7 @@ router.get('/search', async (req, res) => {
                 clans.map(clan => getClanData(db, clan))
             )
         });
+
     } catch (error) {
         console.error('[StumbleShadow Clans] Search error:', error);
 
@@ -241,9 +238,9 @@ router.get('/search', async (req, res) => {
     }
 });
 
-// --------------------------------------------------
+// ==========================================
 // POST /clans/name
-// --------------------------------------------------
+// ==========================================
 
 router.post('/name', async (req, res) => {
     try {
@@ -279,6 +276,7 @@ router.post('/name', async (req, res) => {
             success: true,
             playerName
         });
+
     } catch (error) {
         console.error('[StumbleShadow Clans] Name error:', error);
 
@@ -289,21 +287,33 @@ router.post('/name', async (req, res) => {
     }
 });
 
-// --------------------------------------------------
+// ==========================================
 // POST /clans
-// --------------------------------------------------
+// ==========================================
 
 router.post('/', async (req, res) => {
     try {
         const db = await getDb();
 
         const name = cleanName(req.body.name);
-        const description = cleanName(req.body.description || '');
+        const tag = cleanName(req.body.tag || '').toUpperCase();
+        const description = cleanName(req.body.description || req.body.desc || '');
+
+        const shape = Number(req.body.shape) || 0;
+        const icon = Number(req.body.icon) || 0;
+        const color = Number(req.body.color) || 0;
 
         if (name.length < 3 || name.length > 20) {
             return res.status(400).json({
                 success: false,
                 error: 'Clan name must be between 3 and 20 characters.'
+            });
+        }
+
+        if (!/^[A-Z0-9]{2,5}$/.test(tag)) {
+            return res.status(400).json({
+                success: false,
+                error: 'Tag must contain 2 to 5 letters or numbers.'
             });
         }
 
@@ -326,13 +336,21 @@ router.post('/', async (req, res) => {
             });
         }
 
-        const playerName = await getPlayerName(db, req.player.playerId);
+        const playerName = await getPlayerName(
+            db,
+            req.player.playerId
+        );
 
         const clan = {
             name,
             nameLower: name.toLowerCase(),
+            tag,
             description,
             mode: 'Open',
+            trophies: 0,
+            shape,
+            icon,
+            color,
             ownerId: req.player.playerId,
             createdAt: new Date()
         };
@@ -354,6 +372,7 @@ router.post('/', async (req, res) => {
                 _id: result.insertedId
             })
         });
+
     } catch (error) {
         if (error.code === 11000) {
             return res.status(409).json({
@@ -371,9 +390,9 @@ router.post('/', async (req, res) => {
     }
 });
 
-// --------------------------------------------------
+// ==========================================
 // POST /clans/:id/mode
-// --------------------------------------------------
+// ==========================================
 
 router.post('/:id/mode', async (req, res) => {
     try {
@@ -422,6 +441,7 @@ router.post('/:id/mode', async (req, res) => {
             success: true,
             mode
         });
+
     } catch (error) {
         console.error('[StumbleShadow Clans] Mode error:', error);
 
@@ -432,9 +452,9 @@ router.post('/:id/mode', async (req, res) => {
     }
 });
 
-// --------------------------------------------------
+// ==========================================
 // POST /clans/:id/invite
-// --------------------------------------------------
+// ==========================================
 
 router.post('/:id/invite', async (req, res) => {
     try {
@@ -460,10 +480,16 @@ router.post('/:id/invite', async (req, res) => {
             });
         }
 
-        const inviter = await getMembership(db, req.player.playerId);
+        const inviter = await getMembership(
+            db,
+            req.player.playerId
+        );
 
-        if (!inviter || inviter.clanId !== id ||
-            !['Owner', 'Admin'].includes(inviter.role)) {
+        if (
+            !inviter ||
+            inviter.clanId !== id ||
+            !['Owner', 'Admin'].includes(inviter.role)
+        ) {
             return res.status(403).json({
                 success: false,
                 error: 'You cannot invite players to this clan.'
@@ -506,6 +532,7 @@ router.post('/:id/invite', async (req, res) => {
         });
 
         res.json({ success: true });
+
     } catch (error) {
         console.error('[StumbleShadow Clans] Invite error:', error);
 
@@ -516,9 +543,9 @@ router.post('/:id/invite', async (req, res) => {
     }
 });
 
-// --------------------------------------------------
+// ==========================================
 // POST /clans/invitations/:id/accept
-// --------------------------------------------------
+// ==========================================
 
 router.post('/invitations/:id/accept', async (req, res) => {
     try {
@@ -573,7 +600,10 @@ router.post('/invitations/:id/accept', async (req, res) => {
             });
         }
 
-        const playerName = await getPlayerName(db, req.player.playerId);
+        const playerName = await getPlayerName(
+            db,
+            req.player.playerId
+        );
 
         await db.collection('ClanMembers').insertOne({
             clanId: invitation.clanId,
@@ -591,6 +621,7 @@ router.post('/invitations/:id/accept', async (req, res) => {
             success: true,
             clan: await getClanData(db, clan)
         });
+
     } catch (error) {
         console.error('[StumbleShadow Clans] Accept error:', error);
 
@@ -601,9 +632,9 @@ router.post('/invitations/:id/accept', async (req, res) => {
     }
 });
 
-// --------------------------------------------------
+// ==========================================
 // POST /clans/invitations/:id/decline
-// --------------------------------------------------
+// ==========================================
 
 router.post('/invitations/:id/decline', async (req, res) => {
     try {
@@ -626,6 +657,7 @@ router.post('/invitations/:id/decline', async (req, res) => {
             success: true,
             deleted: result.deletedCount > 0
         });
+
     } catch (error) {
         console.error('[StumbleShadow Clans] Decline error:', error);
 
@@ -636,9 +668,9 @@ router.post('/invitations/:id/decline', async (req, res) => {
     }
 });
 
-// --------------------------------------------------
+// ==========================================
 // POST /clans/:id/join
-// --------------------------------------------------
+// ==========================================
 
 router.post('/:id/join', async (req, res) => {
     try {
@@ -670,7 +702,7 @@ router.post('/:id/join', async (req, res) => {
             });
         }
 
-        if (clan.mode !== 'Open') {
+        if ((clan.mode || 'Open') !== 'Open') {
             return res.status(403).json({
                 success: false,
                 error: 'This clan does not allow open joining.'
@@ -684,7 +716,10 @@ router.post('/:id/join', async (req, res) => {
             });
         }
 
-        const playerName = await getPlayerName(db, req.player.playerId);
+        const playerName = await getPlayerName(
+            db,
+            req.player.playerId
+        );
 
         await db.collection('ClanMembers').insertOne({
             clanId: id,
@@ -698,6 +733,7 @@ router.post('/:id/join', async (req, res) => {
             success: true,
             clan: await getClanData(db, clan)
         });
+
     } catch (error) {
         console.error('[StumbleShadow Clans] Join error:', error);
 
@@ -708,15 +744,18 @@ router.post('/:id/join', async (req, res) => {
     }
 });
 
-// --------------------------------------------------
+// ==========================================
 // POST /clans/leave
-// --------------------------------------------------
+// ==========================================
 
 router.post('/leave', async (req, res) => {
     try {
         const db = await getDb();
 
-        const membership = await getMembership(db, req.player.playerId);
+        const membership = await getMembership(
+            db,
+            req.player.playerId
+        );
 
         if (!membership) {
             return res.status(404).json({
@@ -749,6 +788,7 @@ router.post('/leave', async (req, res) => {
             await db.collection('ClanInvitations').deleteMany({
                 clanId: membership.clanId
             });
+
         } else {
             await db.collection('ClanMembers').deleteOne({
                 playerId: req.player.playerId
@@ -756,6 +796,7 @@ router.post('/leave', async (req, res) => {
         }
 
         res.json({ success: true });
+
     } catch (error) {
         console.error('[StumbleShadow Clans] Leave error:', error);
 
