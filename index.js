@@ -49,15 +49,6 @@ app.use((req, res, next) => {
 });
 
 // ==========================================
-// STUMBLESHADOW CLAN BACKEND
-// Wichtig: Vor app.use(authenticate)
-// ==========================================
-
-const clanRoutes = require('./ClanRoutes');
-
-app.use('/clans', clanRoutes);
-
-// ==========================================
 // GENERAL ROUTES
 // ==========================================
 
@@ -120,7 +111,6 @@ app.get("/usersettings", UserController.getSettings);
 
 app.use(authenticate);
 
-// Keep the existing authentication middleware on this client content route.
 app.get(
   '/custom-maps/bundles/client',
   require('./ClientMapBundles').getClientMapBundles
