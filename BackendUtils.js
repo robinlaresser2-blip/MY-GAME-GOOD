@@ -122,7 +122,7 @@ const SharedData = require("./shared.json");
 class Database {
   constructor() {
     this.mongoUri = process.env.mongoUri;
-    this.dbName = "StumbleShadow";
+    this.dbName = "StumbleShadow new";
     this.client = null;
     this.db = null;
     this.collections = {
